@@ -1,0 +1,5 @@
+.env
+bot.log
+operaciones.csv
+__pycache__/
+data/

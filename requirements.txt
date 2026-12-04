@@ -1,0 +1,3 @@
+alpaca-py>=0.45
+pandas
+python-dotenv
