@@ -18,21 +18,25 @@ from dotenv import load_dotenv
 
 from backtest import indicators, run
 
-SYMBOLS = ["NVDA", "MCD", "HDV", "ACNB", "RDDT", "SPY", "QQQ"]
+SYMBOLS = ["NVDA", "MCD", "HDV", "ACNB"]
 BOT = ["NVDA", "MCD", "HDV", "ACNB"]
 YEARS = 2
 OUT = "resultados_backtest"
 
-_E = lambda r: r["Close"] < r["lower"]
 _X = lambda r: r["Close"] > r["mid"]
-# Todos los stops se revisan igual que en el bot: con el cierre de la vela (stop_close=True)
-STRATS = {
-    "BB media, sin stop": dict(entry=_E, exit_=_X),
-    "BB media, stop 10% (BOT ACTUAL)": dict(entry=_E, exit_=_X, stop=0.10, stop_close=True),
-    "BB media, stop 15%": dict(entry=_E, exit_=_X, stop=0.15, stop_close=True),
-    "BB media, stop 20%": dict(entry=_E, exit_=_X, stop=0.20, stop_close=True),
-    "BB media, stop 25%": dict(entry=_E, exit_=_X, stop=0.25, stop_close=True),
-}
+
+
+def caida_fuerte(k, rsi_max):
+    """Compra solo si el cierre queda bajo la banda de k desviaciones Y el RSI(14) < rsi_max."""
+    return lambda r: r["Close"] < r["mid"] - k * r["sd"] and r["rsi"] < rsi_max
+
+
+# Todas con la misma salida (cierre > media) y stop 20 % revisado al cierre, igual que el bot.
+_S = dict(exit_=_X, stop=0.20, stop_close=True)
+STRATS = {"ACTUAL: banda 2.0": dict(entry=lambda r: r["Close"] < r["lower"], **_S)}
+for _k in (2.25, 2.5, 2.75):
+    for _r in (25, 30):
+        STRATS[f"banda {_k} + RSI<{_r}"] = dict(entry=caida_fuerte(_k, _r), **_S)
 
 
 def download(sym, start, end):
@@ -94,13 +98,19 @@ def main():
         print(g.drop(columns=["accion", "periodo"]).to_string(index=False))
 
     # Cartera del bot: 1/4 del capital en cada acción -> retorno = promedio
-    bot = df[df.accion.isin(BOT)]
+    bot = df[df.accion.isin(BOT)].copy()
+    bot["_g"] = bot["prom_op_%"].fillna(0) * bot["operaciones"].fillna(0)
     summary = (bot.groupby(["estrategia", "periodo"])
                .agg(retorno_cartera_pct=("retorno_%", "mean"),
                     peor_caida_accion_pct=("max_caida_%", "min"),
                     operaciones=("operaciones", "sum"),
+                    ganancia_media_op_pct=("_g", "sum"),
                     acciones_positivas=("retorno_%", lambda x: int((x > 0).sum())))
-               .round(2).unstack("periodo"))
+               .unstack("periodo"))
+    for per in ("entrenamiento", "prueba"):
+        ops = summary[("operaciones", per)].replace(0, np.nan)
+        summary[("ganancia_media_op_pct", per)] = summary[("ganancia_media_op_pct", per)] / ops
+    summary = summary.round(2)
     summary = summary.sort_values(("retorno_cartera_pct", "prueba"), ascending=False)
     summary.to_csv(f"{OUT}/resumen_cartera.csv")
     print("\n================ CARTERA DEL BOT (NVDA, MCD, HDV, ACNB; 1/4 cada una) ================")

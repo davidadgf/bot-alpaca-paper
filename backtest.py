@@ -24,6 +24,7 @@ def indicators(d):
     c = d["Close"]
     d["mid"] = c.rolling(20).mean()
     sd = c.rolling(20).std()
+    d["sd"] = sd
     d["lower"] = d["mid"] - 2 * sd
     d["upper"] = d["mid"] + 2 * sd
     delta = c.diff()
