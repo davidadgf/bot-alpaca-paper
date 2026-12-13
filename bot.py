@@ -7,7 +7,7 @@ Reglas (las mismas del backtest):
 - COMPRA si no tienes la acción y la vela cerró por debajo de la banda inferior.
 - VENDE todo si tienes la acción y la vela cerró por encima de la media (banda del centro).
 - Stop de emergencia: vende si una vela cierra más de EMERGENCY_STOP por debajo del precio de compra
-  es solo una red de seguridad para caídas extremas).
+  (una red de seguridad para caídas extremas).
 - Cada acción recibe la misma parte del capital (capital / número de acciones).
 
 Uso:
