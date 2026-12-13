@@ -216,6 +216,8 @@ def main():
 
     trading, data = clients()
     if args.once:
+        if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":  # prueba manual desde GitHub
+            notify("✅ Prueba: el bot está conectado a la cuenta paper y los avisos de Telegram funcionan.")
         if not trading.get_clock().is_open:
             log.info("Mercado cerrado, no hago nada.")
             return
