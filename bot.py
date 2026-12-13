@@ -35,11 +35,16 @@ CAPITAL_FRACTION = 0.95      # usa como máximo el 95 % del capital (deja margen
 CHECK_DELAY_SEC = 90         # espera tras el cierre de cada vela para que Alpaca la publique
 DATA_FEED = "iex"            # feed gratuito de Alpaca
 PAPER = True                 # NO cambiar: el bot está pensado solo para paper
+# Pausa automática: si se cumple una de estas reglas, el bot avisa por Telegram y se desactiva
+MAX_DRAWDOWN = 0.10          # la cuenta cae más de 10 % desde el capital inicial
+MAX_LOSING_STREAK = 6        # 6 ventas perdedoras seguidas
+START_CAPITAL = float(os.getenv("BOT_START_CAPITAL", "10000"))
 # -----------------------------------------------------------------
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE = os.path.join(HERE, "bot.log")
 TRADES_FILE = os.path.join(HERE, "operaciones.csv")
+PAUSE_FILE = os.path.join(HERE, "PAUSAR")   # si existe al terminar, GitHub desactiva el bot
 
 logging.basicConfig(
     level=logging.INFO,
@@ -149,6 +154,53 @@ def record(symbol, side, qty, price, motivo, extra=""):
     notify(f"{icon} {side} {symbol}\n{qty} acciones a ~${price:,.2f}\nMotivo: {motivo}{extra}\n(cuenta paper del bot)")
 
 
+def losing_streak(fills) -> int:
+    """Ventas perdedoras seguidas al final del historial.
+    fills: lista de (fecha, símbolo, 'buy'/'sell', precio) ya ejecutadas."""
+    last_buy, results = {}, []
+    for _, sym, side, px in sorted(fills, key=lambda f: f[0]):
+        if side == "buy":
+            last_buy[sym] = px
+        elif side == "sell" and sym in last_buy:
+            results.append(px < last_buy[sym])
+    streak = 0
+    for lost in reversed(results):
+        if not lost:
+            break
+        streak += 1
+    return streak
+
+
+def pause_reason(trading, equity: float) -> str | None:
+    """Devuelve el motivo para pausar el bot, o None si todo está bien."""
+    from alpaca.trading.enums import QueryOrderStatus
+    from alpaca.trading.requests import GetOrdersRequest
+
+    if equity <= START_CAPITAL * (1 - MAX_DRAWDOWN):
+        return (f"la cuenta cayó {(1 - equity / START_CAPITAL) * 100:.1f}% desde el inicio "
+                f"(${equity:,.2f} de ${START_CAPITAL:,.0f}); el límite es {MAX_DRAWDOWN:.0%}")
+    orders = trading.get_orders(GetOrdersRequest(
+        status=QueryOrderStatus.CLOSED, limit=500, direction="desc",
+        after=datetime.now(timezone.utc) - timedelta(days=120)))
+    fills = [(o.filled_at, o.symbol, o.side.value, float(o.filled_avg_price))
+             for o in orders if o.filled_at and o.filled_avg_price and float(o.filled_qty or 0) > 0]
+    streak = losing_streak(fills)
+    if streak >= MAX_LOSING_STREAK:
+        return f"hubo {streak} ventas perdedoras seguidas; el límite es {MAX_LOSING_STREAK}"
+    return None
+
+
+def pause(reason: str, positions):
+    abiertas = ", ".join(f"{p.symbol} ({float(p.unrealized_plpc) * 100:+.1f}%)" for p in positions) or "ninguna"
+    msg = (f"⏸️ BOT PAUSADO: {reason}.\n"
+           f"No hará más compras ni ventas. Posiciones abiertas: {abiertas} "
+           "(siguen abiertas; puedes cerrarlas desde Alpaca si quieres).\n"
+           "Para reactivarlo: GitHub → Actions → Bot paper Alpaca → Enable workflow.")
+    log.error(msg)
+    notify(msg)
+    open(PAUSE_FILE, "w").write(reason)
+
+
 def check_all(trading, data):
     from alpaca.trading.enums import OrderSide, QueryOrderStatus, TimeInForce
     from alpaca.trading.requests import GetOrdersRequest, MarketOrderRequest
@@ -165,6 +217,10 @@ def check_all(trading, data):
         sys.exit(1)
     open_orders = {o.symbol for o in trading.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN))}
     equity = float(trading.get_account().equity)
+    reason = pause_reason(trading, equity)
+    if reason:
+        pause(reason, list(positions.values()))
+        return
     budget = equity * CAPITAL_FRACTION / len(SYMBOLS)
 
     for sym in SYMBOLS:
@@ -234,6 +290,9 @@ def main():
             time.sleep(max(60, (wake - now).total_seconds()))
             continue
         check_all(trading, data)
+        if os.path.exists(PAUSE_FILE):
+            log.info("Bot pausado. Borra el archivo PAUSAR para reactivarlo.")
+            break
         wake = next_check_time(datetime.now(timezone.utc))
         log.info("Próxima revisión: %s (hora local)", wake.astimezone().strftime("%H:%M"))
         time.sleep(max(30, (wake - datetime.now(timezone.utc)).total_seconds()))

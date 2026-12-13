@@ -6,7 +6,16 @@ on:
     # Cubre el horario del mercado en invierno y en verano; el bot revisa
     # con Alpaca si el mercado está abierto y si no, no hace nada.
     - cron: "2,32 13-20 * * 1-5"
-  workflow_dispatch: {}   # botón para correrlo a mano desde GitHub
+  workflow_dispatch:      # botón para correrlo a mano desde GitHub
+    inputs:
+      probar_pausa:
+        description: "Solo probar la pausa automática (no opera; desactiva el bot y hay que reactivarlo)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write      # para que el bot pueda desactivarse solo si se cumple una regla de pausa
 
 concurrency:
   group: bot
@@ -23,7 +32,11 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Prueba de pausa (solo si se pidió a mano)
+        if: inputs.probar_pausa
+        run: echo "prueba manual" > PAUSAR
       - name: Revisar señales y operar (cuenta PAPER)
+        if: ${{ !inputs.probar_pausa }}
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
@@ -31,6 +44,11 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python bot.py --once
+      - name: Pausar el bot (desactivar este workflow) si se cumplió una regla de pausa
+        if: always() && hashFiles('PAUSAR') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable bot.yml --repo "${{ github.repository }}"
       - name: Avisar por Telegram si falló
         if: failure()
         env:
