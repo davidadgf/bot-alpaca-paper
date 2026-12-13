@@ -37,7 +37,7 @@ def indicators(d):
     return d
 
 
-def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=False):
+def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=False, with_equity=False):
     """stop_close=True imita al bot: el stop se revisa con el CIERRE de la vela y se vende en la apertura siguiente."""
     cash, pos, entry_px = 1.0, 0.0, 0.0
     trades, equity = [], []
@@ -77,7 +77,7 @@ def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=Fals
     dd = (eq / eq.cummax() - 1).min()
     t = np.array(trades)
     wins, losses = t[t > 0].sum(), -t[t < 0].sum()
-    return {
+    out = {
         "retorno_%": round((eq.iloc[-1] - 1) * 100, 2),
         "max_caida_%": round(dd * 100, 2),
         "operaciones": len(t),
@@ -85,6 +85,9 @@ def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=Fals
         "prom_op_%": round(t.mean() * 100, 3) if len(t) else 0,
         "profit_factor": round(wins / losses, 2) if losses else float("inf"),
     }
+    if with_equity:
+        out["_eq"] = pd.Series(equity, index=d.index)
+    return out
 
 
 STRATS = {
