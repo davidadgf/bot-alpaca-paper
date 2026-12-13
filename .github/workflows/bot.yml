@@ -27,6 +27,7 @@ jobs:
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALPACA_ACCOUNT_NUMBER: ${{ secrets.ALPACA_ACCOUNT_NUMBER }}
         run: python bot.py --once
       - name: Guardar el registro
         if: always()

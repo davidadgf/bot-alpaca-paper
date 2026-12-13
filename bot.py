@@ -88,6 +88,9 @@ def clients():
     data = StockHistoricalDataClient(key, secret)
     acct = trading.get_account()
     log.info("Conectado a Alpaca PAPER. Cuenta %s, capital $%s", acct.account_number, acct.equity)
+    expected = os.getenv("ALPACA_ACCOUNT_NUMBER", "").strip()
+    if expected and expected != acct.account_number:
+        sys.exit(f"Cuenta equivocada: se esperaba {expected} y las claves son de {acct.account_number}. No se operó nada.")
     return trading, data
 
 
@@ -130,6 +133,13 @@ def check_all(trading, data):
     from alpaca.trading.requests import GetOrdersRequest, MarketOrderRequest
 
     positions = {p.symbol: p for p in trading.get_all_positions()}
+    # Protección: esta cuenta debe ser SOLO del bot. Si tiene acciones que el bot no opera
+    # (por ejemplo RDDT de tu otro sistema), es la cuenta equivocada: no se toca nada.
+    ajenas = sorted(set(positions) - set(SYMBOLS))
+    if ajenas:
+        log.error("Cuenta equivocada: tiene posiciones que el bot no maneja (%s). "
+                  "Usa las claves de la cuenta paper separada del bot. No se operó nada.", ", ".join(ajenas))
+        sys.exit(1)
     open_orders = {o.symbol for o in trading.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN))}
     equity = float(trading.get_account().equity)
     budget = equity * CAPITAL_FRACTION / len(SYMBOLS)
