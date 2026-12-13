@@ -6,7 +6,7 @@ Reglas (las mismas del backtest):
 - Bandas de Bollinger de 20 velas y 2 desviaciones, sobre velas de 30 minutos ya cerradas.
 - COMPRA si no tienes la acción y la vela cerró por debajo de la banda inferior.
 - VENDE todo si tienes la acción y la vela cerró por encima de la media (banda del centro).
-- Stop de emergencia: vende si la posición pierde más de EMERGENCY_STOP (no estaba en el backtest;
+- Stop de emergencia: vende si una vela cierra más de EMERGENCY_STOP por debajo del precio de compra
   es solo una red de seguridad para caídas extremas).
 - Cada acción recibe la misma parte del capital (capital / número de acciones).
 
@@ -30,7 +30,7 @@ from dotenv import load_dotenv
 SYMBOLS = ["NVDA", "MCD", "HDV", "ACNB"]   # RDDT queda fuera a propósito
 BB_PERIOD = 20
 BB_STD = 2.0
-EMERGENCY_STOP = 0.10        # 10 %; pon None para desactivarlo
+EMERGENCY_STOP = 0.20        # 20 % (backtest 2 años: mismo rendimiento que sin stop); None lo desactiva
 CAPITAL_FRACTION = 0.95      # usa como máximo el 95 % del capital (deja margen)
 CHECK_DELAY_SEC = 90         # espera tras el cierre de cada vela para que Alpaca la publique
 DATA_FEED = "iex"            # feed gratuito de Alpaca
