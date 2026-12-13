@@ -3,3 +3,4 @@ bot.log
 operaciones.csv
 __pycache__/
 data/
+resultados_backtest/

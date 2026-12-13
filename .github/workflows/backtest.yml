@@ -1,0 +1,27 @@
+name: Backtest largo
+
+on:
+  workflow_dispatch: {}   # solo se corre a mano
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Correr backtest (solo lee datos, no opera)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: python backtest_largo.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultados-backtest
+          path: resultados_backtest/
+          retention-days: 30
