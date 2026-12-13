@@ -36,7 +36,8 @@ def indicators(d):
     return d
 
 
-def run(d, entry, exit_, stop=None, flat_eod=False, trend=False):
+def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=False):
+    """stop_close=True imita al bot: el stop se revisa con el CIERRE de la vela y se vende en la apertura siguiente."""
     cash, pos, entry_px = 1.0, 0.0, 0.0
     trades, equity = [], []
     rows = d.reset_index().to_dict("records")
@@ -52,7 +53,7 @@ def run(d, entry, exit_, stop=None, flat_eod=False, trend=False):
             cash, pos = pos * px, 0.0
         pending = None
         # stop loss dentro de la vela
-        if pos > 0 and stop and r["Low"] <= entry_px * (1 - stop):
+        if pos > 0 and stop and not stop_close and r["Low"] <= entry_px * (1 - stop):
             px = min(r["Open"], entry_px * (1 - stop)) * (1 - COST)
             trades.append(px / entry_px - 1)
             cash, pos = pos * px, 0.0
@@ -60,7 +61,8 @@ def run(d, entry, exit_, stop=None, flat_eod=False, trend=False):
         if i == len(rows) - 1 or np.isnan(r["lower"]):
             continue
         if pos > 0:
-            if exit_(r) or (flat_eod and r["last_bar"]):
+            hit = stop_close and stop and r["Close"] <= entry_px * (1 - stop)
+            if exit_(r) or hit or (flat_eod and r["last_bar"]):
                 pending = "sell"
         else:
             ok_trend = (not trend) or (not np.isnan(r["sma200"]) and r["Close"] > r["sma200"])

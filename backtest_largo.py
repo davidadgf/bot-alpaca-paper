@@ -23,21 +23,15 @@ BOT = ["NVDA", "MCD", "HDV", "ACNB"]
 YEARS = 2
 OUT = "resultados_backtest"
 
+_E = lambda r: r["Close"] < r["lower"]
+_X = lambda r: r["Close"] > r["mid"]
+# Todos los stops se revisan igual que en el bot: con el cierre de la vela (stop_close=True)
 STRATS = {
-    "BB media, stop 10% (BOT ACTUAL)": dict(
-        entry=lambda r: r["Close"] < r["lower"], exit_=lambda r: r["Close"] > r["mid"], stop=0.10),
-    "BB media, sin stop": dict(
-        entry=lambda r: r["Close"] < r["lower"], exit_=lambda r: r["Close"] > r["mid"]),
-    "BB media, stop 5%": dict(
-        entry=lambda r: r["Close"] < r["lower"], exit_=lambda r: r["Close"] > r["mid"], stop=0.05),
-    "BB media, stop 10% + tendencia": dict(
-        entry=lambda r: r["Close"] < r["lower"], exit_=lambda r: r["Close"] > r["mid"], stop=0.10, trend=True),
-    "BB banda sup, stop 10%": dict(
-        entry=lambda r: r["Close"] < r["lower"], exit_=lambda r: r["Close"] > r["upper"], stop=0.10),
-    "BB+RSI<35, media, stop 10%": dict(
-        entry=lambda r: r["Close"] < r["lower"] and r["rsi"] < 35, exit_=lambda r: r["Close"] > r["mid"], stop=0.10),
-    "RSI<30 / >50, stop 10%": dict(
-        entry=lambda r: r["rsi"] < 30, exit_=lambda r: r["rsi"] > 50, stop=0.10),
+    "BB media, sin stop": dict(entry=_E, exit_=_X),
+    "BB media, stop 10% (BOT ACTUAL)": dict(entry=_E, exit_=_X, stop=0.10, stop_close=True),
+    "BB media, stop 15%": dict(entry=_E, exit_=_X, stop=0.15, stop_close=True),
+    "BB media, stop 20%": dict(entry=_E, exit_=_X, stop=0.20, stop_close=True),
+    "BB media, stop 25%": dict(entry=_E, exit_=_X, stop=0.25, stop_close=True),
 }
 
 
