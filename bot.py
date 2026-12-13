@@ -119,13 +119,34 @@ def closed_bars(data, symbol: str) -> pd.Series:
     return df["close"]
 
 
-def record(symbol, side, qty, price, motivo):
+def notify(text: str):
+    """Envía un mensaje a tu Telegram si TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID están configurados."""
+    import json
+    import urllib.request
+
+    token, chat = os.getenv("TELEGRAM_BOT_TOKEN", "").strip(), os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat:
+        return
+    try:
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data=json.dumps({"chat_id": chat, "text": text}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:  # un fallo de Telegram nunca debe detener el bot
+        log.warning("No se pudo enviar el aviso de Telegram: %s", e)
+
+
+def record(symbol, side, qty, price, motivo, extra=""):
     new = not os.path.exists(TRADES_FILE)
     with open(TRADES_FILE, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
             w.writerow(["fecha", "accion", "lado", "cantidad", "precio_ref", "motivo"])
         w.writerow([datetime.now().isoformat(timespec="seconds"), symbol, side, qty, price, motivo])
+    icon = "🟢" if side == "COMPRA" else "🔴"
+    notify(f"{icon} {side} {symbol}\n{qty} acciones a ~${price:,.2f}\nMotivo: {motivo}{extra}\n(cuenta paper del bot)")
 
 
 def check_all(trading, data):
@@ -137,8 +158,10 @@ def check_all(trading, data):
     # (por ejemplo RDDT de tu otro sistema), es la cuenta equivocada: no se toca nada.
     ajenas = sorted(set(positions) - set(SYMBOLS))
     if ajenas:
-        log.error("Cuenta equivocada: tiene posiciones que el bot no maneja (%s). "
-                  "Usa las claves de la cuenta paper separada del bot. No se operó nada.", ", ".join(ajenas))
+        msg = (f"Cuenta equivocada: tiene posiciones que el bot no maneja ({', '.join(ajenas)}). "
+               "Usa las claves de la cuenta paper separada del bot. No se operó nada.")
+        log.error(msg)
+        notify("⚠️ " + msg)
         sys.exit(1)
     open_orders = {o.symbol for o in trading.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN))}
     equity = float(trading.get_account().equity)
@@ -169,10 +192,14 @@ def check_all(trading, data):
                 log.info("%s: orden de COMPRA enviada (%d acciones)", sym, qty)
             elif action == "SELL":
                 trading.close_position(sym)
-                record(sym, "VENTA", pos.qty, info["close"], info.get("motivo", ""))
+                pnl = (info["close"] / entry - 1) * 100
+                usd = (info["close"] - entry) * float(pos.qty)
+                record(sym, "VENTA", pos.qty, info["close"], info.get("motivo", ""),
+                       f"\nResultado aprox.: {pnl:+.2f}% ({usd:+,.2f} USD)")
                 log.info("%s: orden de VENTA enviada (%s acciones)", sym, pos.qty)
         except Exception as e:  # un error en una acción no detiene a las demás
             log.exception("%s: error: %s", sym, e)
+            notify(f"⚠️ Error con {sym}: {e}")
 
 
 def next_check_time(now: datetime) -> datetime:
