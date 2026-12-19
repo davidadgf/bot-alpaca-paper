@@ -2,10 +2,13 @@ name: Bot paper Alpaca
 
 on:
   schedule:
-    # Cada 30 min (minutos :02 y :32), lunes a viernes, 13:00-20:59 UTC.
-    # Cubre el horario del mercado en invierno y en verano; el bot revisa
-    # con Alpaca si el mercado está abierto y si no, no hace nada.
-    - cron: "2,32 13-20 * * 1-5"
+    # Cada 10 min (minutos :03, :13, ... :53), lunes a viernes, 13:00-20:59 UTC.
+    # GitHub se salta ejecuciones programadas cuando tiene carga; intentarlo cada
+    # 10 min asegura que alguna revisión caiga poco después del cierre de cada vela
+    # de 30 min. Revisar la misma vela dos veces no duplica órdenes (el bot revisa
+    # posiciones y órdenes pendientes). Cubre el horario de invierno y de verano;
+    # si el mercado está cerrado, el bot no hace nada.
+    - cron: "3,13,23,33,43,53 13-20 * * 1-5"
   workflow_dispatch:      # botón para correrlo a mano desde GitHub
     inputs:
       probar_pausa:
