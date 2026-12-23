@@ -27,7 +27,11 @@ import pandas as pd
 from dotenv import load_dotenv
 
 # ------------------------- CONFIGURACIÓN -------------------------
-SYMBOLS = ["NVDA", "MCD", "HDV", "ACNB"]   # RDDT queda fuera a propósito
+SYMBOLS = ["NVDA", "MCD", "HDV"]   # RDDT queda fuera a propósito
+# Acciones que el bot ya no compra, pero cuya posición abierta sigue manejando
+# (vende con la regla normal o el stop). ACNB salió el 2026-12-22: casi no tiene
+# datos en la fuente gratuita IEX (su precio se quedaba congelado horas).
+SOLO_VENTA = ["ACNB"]
 BB_PERIOD = 20
 BB_STD = 2.0
 EMERGENCY_STOP = 0.20        # 20 % (backtest 2 años: mismo rendimiento que sin stop); None lo desactiva
@@ -208,7 +212,7 @@ def check_all(trading, data):
     positions = {p.symbol: p for p in trading.get_all_positions()}
     # Protección: esta cuenta debe ser SOLO del bot. Si tiene acciones que el bot no opera
     # (por ejemplo RDDT de tu otro sistema), es la cuenta equivocada: no se toca nada.
-    ajenas = sorted(set(positions) - set(SYMBOLS))
+    ajenas = sorted(set(positions) - set(SYMBOLS) - set(SOLO_VENTA))
     if ajenas:
         msg = (f"Cuenta equivocada: tiene posiciones que el bot no maneja ({', '.join(ajenas)}). "
                "Usa las claves de la cuenta paper separada del bot. No se operó nada.")
@@ -223,7 +227,7 @@ def check_all(trading, data):
         return
     budget = equity * CAPITAL_FRACTION / len(SYMBOLS)
 
-    for sym in SYMBOLS:
+    for sym in SYMBOLS + [s for s in SOLO_VENTA if s in positions]:
         try:
             if sym in open_orders:
                 log.info("%s: ya hay una orden pendiente, no hago nada", sym)
@@ -235,6 +239,8 @@ def check_all(trading, data):
             pos = positions.get(sym)
             entry = float(pos.avg_entry_price) if pos else None
             action, info = decide(closes, pos is not None, entry)
+            if action == "BUY" and sym not in SYMBOLS:
+                action = "HOLD"  # ya no se compra; solo se espera la venta
             log.info("%s: %s  %s", sym, action, info)
 
             if action == "BUY":
