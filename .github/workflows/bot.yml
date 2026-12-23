@@ -2,12 +2,12 @@ name: Bot paper Alpaca
 
 on:
   schedule:
-    # Cada 10 min (minutos :03, :13, ... :53), lunes a viernes, 13:00-20:59 UTC.
-    # GitHub se salta ejecuciones programadas cuando tiene carga; intentarlo cada
-    # 10 min asegura que alguna revisión caiga poco después del cierre de cada vela
-    # de 30 min. Revisar la misma vela dos veces no duplica órdenes (el bot revisa
-    # posiciones y órdenes pendientes). Cubre el horario de invierno y de verano;
-    # si el mercado está cerrado, el bot no hace nada.
+    # Arranque del turno: GitHub lo intenta cada 10 min, lunes a viernes, 13:00-20:59 UTC.
+    # El primer intento que encuentra el mercado abierto (o por abrir) se queda
+    # corriendo todo el día y revisa CADA vela de 30 min. Los demás intentos ven que
+    # ya hay un turno corriendo y terminan en segundos.
+    # Un turno dura como máximo ~5h40 (GitHub corta a las 6 h); si el mercado sigue
+    # abierto, el mismo turno lanza su relevo, que sigue hasta el cierre.
     - cron: "3,13,23,33,43,53 13-20 * * 1-5"
   workflow_dispatch:      # botón para correrlo a mano desde GitHub
     inputs:
@@ -15,38 +15,59 @@ on:
         description: "Solo probar la pausa automática (no opera; desactiva el bot y hay que reactivarlo)"
         type: boolean
         default: false
+      relevo:
+        description: "Uso interno: relevo automático del turno (no marcar a mano)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  actions: write      # para que el bot pueda desactivarse solo si se cumple una regla de pausa
-
-concurrency:
-  group: bot
-  cancel-in-progress: false
+  actions: write      # para lanzar el relevo y para desactivarse solo si se cumple una regla de pausa
 
 jobs:
   revisar:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 355
     steps:
+      - name: ¿Ya hay un turno corriendo?
+        id: turno
+        if: ${{ !inputs.relevo && !inputs.probar_pausa }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          otros=$(gh run list --repo "${{ github.repository }}" --workflow bot.yml --status in_progress \
+                  --json databaseId -q '.[].databaseId' | awk -v me="${{ github.run_id }}" '$1 < me' | wc -l)
+          if [ "$otros" -gt 0 ]; then
+            echo "Ya hay un turno corriendo; este intento no hace nada."
+            echo "ocupado=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.turno.outputs.ocupado != 'true'
       - uses: actions/setup-python@v5
+        if: steps.turno.outputs.ocupado != 'true'
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+        if: steps.turno.outputs.ocupado != 'true'
       - name: Prueba de pausa (solo si se pidió a mano)
         if: inputs.probar_pausa
         run: echo "prueba manual" > PAUSAR
       - name: Revisar señales y operar (cuenta PAPER)
-        if: ${{ !inputs.probar_pausa }}
+        if: ${{ !inputs.probar_pausa && steps.turno.outputs.ocupado != 'true' }}
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           ALPACA_ACCOUNT_NUMBER: ${{ secrets.ALPACA_ACCOUNT_NUMBER }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python bot.py --once
+          BOT_RELEVO: ${{ inputs.relevo }}
+        run: python bot.py --turno 340
+      - name: Lanzar el relevo (el mercado sigue abierto)
+        if: success() && hashFiles('RELEVO') != '' && hashFiles('PAUSAR') == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run bot.yml --repo "${{ github.repository }}" -f relevo=true
       - name: Pausar el bot (desactivar este workflow) si se cumplió una regla de pausa
         if: always() && hashFiles('PAUSAR') != ''
         env:
@@ -65,7 +86,7 @@ jobs:
               --data-urlencode "text=⚠️ El bot falló en esta revisión. Revisa el detalle: ${RUN_URL}"
           fi
       - name: Guardar el registro
-        if: always()
+        if: always() && steps.turno.outputs.ocupado != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: registro-${{ github.run_id }}

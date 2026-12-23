@@ -265,15 +265,53 @@ def next_check_time(now: datetime) -> datetime:
     return base + timedelta(minutes=minutes, seconds=CHECK_DELAY_SEC)
 
 
+def run_shift(trading, data, max_minutes: float) -> bool:
+    """Turno continuo para GitHub: revisa cada vela de 30 min hasta que cierre el
+    mercado o se acabe el tiempo del turno. Devuelve True si hace falta un relevo
+    (se acabó el tiempo y el mercado sigue abierto)."""
+    start = datetime.now(timezone.utc)
+    deadline = start + timedelta(minutes=max_minutes)
+    clock = trading.get_clock()
+    if not clock.is_open:
+        wake = clock.next_open.astimezone(timezone.utc) + timedelta(minutes=30, seconds=CHECK_DELAY_SEC)
+        if wake > start + timedelta(minutes=75):
+            log.info("Mercado cerrado, no hago nada.")
+            return False
+        log.info("El mercado abre pronto. Espero a la primera vela: %s UTC", wake.strftime("%H:%M"))
+        time.sleep(max(0, (wake - start).total_seconds()))
+    log.info("Turno iniciado. Acciones: %s", ", ".join(SYMBOLS))
+    while True:
+        if not trading.get_clock().is_open:
+            log.info("Cerró el mercado. Fin del turno.")
+            return False
+        check_all(trading, data)
+        if os.path.exists(PAUSE_FILE):
+            log.info("Bot pausado.")
+            return False
+        wake = next_check_time(datetime.now(timezone.utc))
+        if wake > deadline:
+            log.info("Se acabó el tiempo del turno; pido relevo.")
+            return True
+        time.sleep(max(30, (wake - datetime.now(timezone.utc)).total_seconds()))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="revisar una sola vez y salir")
+    ap.add_argument("--turno", type=float, metavar="MINUTOS",
+                    help="revisar cada vela durante el día, como máximo estos minutos (para GitHub)")
     args = ap.parse_args()
 
     trading, data = clients()
-    if args.once:
-        if os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":  # prueba manual desde GitHub
+    manual = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.getenv("BOT_RELEVO") != "true"
+    if args.once or args.turno:
+        if manual:  # prueba manual desde GitHub
             notify("✅ Prueba: el bot está conectado a la cuenta paper y los avisos de Telegram funcionan.")
+    if args.turno:
+        if run_shift(trading, data, args.turno):
+            open(os.path.join(HERE, "RELEVO"), "w").write("1")
+        return
+    if args.once:
         if not trading.get_clock().is_open:
             log.info("Mercado cerrado, no hago nada.")
             return
