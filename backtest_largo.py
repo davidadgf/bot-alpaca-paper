@@ -18,22 +18,16 @@ from dotenv import load_dotenv
 
 from backtest import indicators, run
 
-SYMBOLS = ["NVDA", "MCD", "HDV", "ACNB"]
-BOT = ["NVDA", "MCD", "HDV", "ACNB"]
+SYMBOLS = ["NVDA", "MCD", "HDV", "ACNB"]   # ACNB solo para comparar con la versión anterior
+CARTERAS = {"3 acciones = BOT ACTUAL": ["NVDA", "MCD", "HDV"],
+            "4 acciones (antes)": ["NVDA", "MCD", "HDV", "ACNB"]}
 YEARS = 2
 OUT = "resultados_backtest"
 
-_X = lambda r: r["Close"] > r["mid"]
-
-
-def caida_fuerte(k, rsi_max):
-    """Compra solo si el cierre queda bajo la banda de k desviaciones Y el RSI(14) < rsi_max."""
-    return lambda r: r["Close"] < r["mid"] - k * r["sd"] and r["rsi"] < rsi_max
-
-
-# Regla actual del bot: banda de 2 desviaciones, salida en la media, stop 20 % revisado al cierre
-STRATS = {"ACTUAL: banda 2.0": dict(entry=lambda r: r["Close"] < r["lower"],
-                                     exit_=_X, stop=0.20, stop_close=True)}
+# Regla del bot: banda de 2 desviaciones, salida en la media, stop 20 % revisado al cierre
+REGLA = dict(entry=lambda r: r["Close"] < r["lower"], exit_=lambda r: r["Close"] > r["mid"],
+             stop=0.20, stop_close=True)
+MODOS = {"todas las velas": {}, "como el bot (sin la última vela del día)": {"skip_last": True}}
 
 
 def download(sym, start, end):
@@ -72,48 +66,36 @@ def main():
     start = end - timedelta(days=365 * YEARS + 30)            # +30 días para calentar indicadores
     split = end - timedelta(days=365)
 
-    curves = {"entrenamiento": {}, "prueba": {}}
-    vols = {}
-    rows = []
+    curves, rows = {}, []
     for sym in SYMBOLS:
         d = indicators(download(sym, start, end))
-        d.to_csv(f"{OUT}/{sym}_30m.csv")
-        train = d[d.index < split].iloc[200:]
-        test = d[d.index >= split]
-        vols[sym] = train["Close"].pct_change().std()  # volatilidad medida SOLO con el año 1
-        for period, part in (("entrenamiento", train), ("prueba", test)):
-            res = run(part, with_equity=True, **STRATS["ACTUAL: banda 2.0"])
-            curves[period][sym] = res.pop("_eq")
-            rows.append({"accion": sym, "periodo": period, **res})
+        parts = {"año 1": d[d.index < split].iloc[200:], "año 2": d[d.index >= split]}
+        for period, part in parts.items():
+            for modo, extra in MODOS.items():
+                res = run(part, with_equity=True, **REGLA, **extra)
+                curves[(modo, period, sym)] = res.pop("_eq")
+                rows.append({"accion": sym, "periodo": period, "modo": modo, **res})
+            curves[("comprar y mantener", period, sym)] = part["Close"] / part["Open"].iloc[0]
 
     pd.set_option("display.width", 250)
-    print("\n================ CADA ACCIÓN CON LA REGLA ACTUAL ================")
-    print(pd.DataFrame(rows).to_string(index=False))
-
-    inv = {s: 1 / v for s, v in vols.items()}
-    schemes = {
-        "Igual (1/4 cada una) = BOT ACTUAL": {s: 1 / len(SYMBOLS) for s in SYMBOLS},
-        "Según riesgo (inverso a la volatilidad del año 1)": {s: inv[s] / sum(inv.values()) for s in SYMBOLS},
-    }
-    print("\n================ PESOS ================")
-    w = pd.DataFrame(schemes).mul(100).round(1)
-    w["volatilidad_30m_%"] = pd.Series(vols).mul(100).round(3)
-    print(w.to_string())
+    por_accion = pd.DataFrame(rows)
+    por_accion.to_csv(f"{OUT}/por_accion.csv", index=False)
+    print("\n================ CADA ACCIÓN ================")
+    print(por_accion.to_string(index=False))
 
     out = []
-    for name, wts in schemes.items():
-        for period in ("entrenamiento", "prueba"):
-            eq = pd.DataFrame(curves[period]).sort_index().ffill().fillna(1.0)
-            port = sum(eq[s] * wts[s] for s in SYMBOLS)
-            ret = (port.iloc[-1] - 1) * 100
-            dd = (port / port.cummax() - 1).min() * 100
-            out.append({"reparto": name, "periodo": period, "retorno_%": round(ret, 2),
-                        "peor_caida_cartera_%": round(dd, 2),
-                        "retorno/caida": round(ret / abs(dd), 2) if dd else None})
+    for cartera, syms in CARTERAS.items():
+        for period in ("año 1", "año 2"):
+            for modo in [*MODOS, "comprar y mantener"]:
+                eq = pd.DataFrame({s: curves[(modo, period, s)] for s in syms}).sort_index().ffill().fillna(1.0)
+                port = eq.mean(axis=1)
+                out.append({"cartera": cartera, "periodo": period, "modo": modo,
+                            "desde": port.index[0].date(), "hasta": port.index[-1].date(),
+                            "retorno_%": round((port.iloc[-1] - 1) * 100, 2),
+                            "peor_caida_%": round((port / port.cummax() - 1).min() * 100, 2)})
     res = pd.DataFrame(out)
-    res.to_csv(f"{OUT}/reparto.csv", index=False)
-    print("\n================ CARTERA: REPARTO IGUAL vs SEGÚN RIESGO ================")
-    print("(el año 1 usa pesos medidos en el mismo año; el año 2 es la prueba real)")
+    res.to_csv(f"{OUT}/carteras.csv", index=False)
+    print("\n================ CARTERAS (partes iguales) ================")
     print(res.to_string(index=False))
 
 

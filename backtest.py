@@ -37,8 +37,9 @@ def indicators(d):
     return d
 
 
-def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=False, with_equity=False):
-    """stop_close=True imita al bot: el stop se revisa con el CIERRE de la vela y se vende en la apertura siguiente."""
+def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=False, with_equity=False, skip_last=False):
+    """stop_close=True imita al bot: el stop se revisa con el CIERRE de la vela y se vende en la apertura siguiente.
+    skip_last=True ignora la última vela del día (el bot no la revisa: cierra junto con el mercado)."""
     cash, pos, entry_px = 1.0, 0.0, 0.0
     trades, equity = [], []
     rows = d.reset_index().to_dict("records")
@@ -59,7 +60,7 @@ def run(d, entry, exit_, stop=None, flat_eod=False, trend=False, stop_close=Fals
             trades.append(px / entry_px - 1)
             cash, pos = pos * px, 0.0
         equity.append(cash + pos * r["Close"])
-        if i == len(rows) - 1 or np.isnan(r["lower"]):
+        if i == len(rows) - 1 or np.isnan(r["lower"]) or (skip_last and r["last_bar"]):
             continue
         if pos > 0:
             hit = stop_close and stop and r["Close"] <= entry_px * (1 - stop)
